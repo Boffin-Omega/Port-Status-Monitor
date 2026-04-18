@@ -2,6 +2,9 @@
 POX component for monitoring OpenFlow switch port status changes.
 """
 
+import json
+from datetime import datetime
+
 from pox.core import core
 
 
@@ -13,10 +16,11 @@ class PortStatusMonitor(object):
     Wires POX OpenFlow events for switch and port lifecycle visibility.
     """
 
-    def __init__(self):
+    def __init__(self, log_path="port-status-events.jsonl"):
         self.switches = {}
+        self.log_path = log_path
         core.openflow.addListeners(self)
-        log.info("PortStatusMonitor started")
+        log.info("PortStatusMonitor started (log_path=%s)", log_path)
 
     def _handle_ConnectionUp(self, event):
         dpid = event.dpid
@@ -47,6 +51,13 @@ class PortStatusMonitor(object):
         if old_is_up != new_is_up:
             old_status = self._to_status(old_is_up)
             new_status = self._to_status(new_is_up)
+            self._write_change_event(
+                dpid=dpid,
+                port=port,
+                port_name=desc.name,
+                old_status=old_status,
+                new_status=new_status,
+            )
             log.info(
                 "Port state changed dpid=%s port=%s old=%s new=%s",
                 dpid,
@@ -69,10 +80,23 @@ class PortStatusMonitor(object):
             return "UNKNOWN"
         return "UP" if is_up else "DOWN"
 
+    def _write_change_event(self, dpid, port, port_name, old_status, new_status):
+        event = {
+            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "event_type": "port_status_change",
+            "dpid": str(dpid),
+            "port_no": port,
+            "port_name": port_name,
+            "old_status": old_status,
+            "new_status": new_status,
+        }
+        with open(self.log_path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(event, sort_keys=True) + "\n")
 
-def launch():
+
+def launch(log_path="port-status-events.jsonl"):
     """
     POX launch hook.
     """
 
-    core.registerNew(PortStatusMonitor)
+    core.registerNew(PortStatusMonitor, log_path=log_path)
