@@ -7,6 +7,7 @@ from datetime import datetime
 import time
 
 from pox.core import core
+from pox.lib.recoco import Timer
 
 
 log = core.getLogger()
@@ -22,18 +23,23 @@ class PortStatusMonitor(object):
         log_path="port-status-events.jsonl",
         flap_window_sec=60,
         flap_threshold=3,
+        display_interval_sec=15,
     ):
         self.switches = {}
         self.log_path = log_path
         self.flap_window_sec = int(flap_window_sec)
         self.flap_threshold = int(flap_threshold)
+        self.display_interval_sec = int(display_interval_sec)
         core.openflow.addListeners(self)
         log.info(
-            "PortStatusMonitor started (log_path=%s flap_window_sec=%s flap_threshold=%s)",
+            "PortStatusMonitor started (log_path=%s flap_window_sec=%s flap_threshold=%s display_interval_sec=%s)",
             log_path,
             self.flap_window_sec,
             self.flap_threshold,
+            self.display_interval_sec,
         )
+        if self.display_interval_sec > 0:
+            Timer(self.display_interval_sec, self._display_status, recurring=True)
 
     def _handle_ConnectionUp(self, event):
         dpid = event.dpid
@@ -131,8 +137,33 @@ class PortStatusMonitor(object):
                 self.flap_window_sec,
             )
 
+    def _display_status(self):
+        log.info("Current port status snapshot:")
+        if not self.switches:
+            log.info("  (no connected switches)")
+            return
 
-def launch(log_path="port-status-events.jsonl", flap_window_sec=60, flap_threshold=3):
+        for dpid, ports in sorted(self.switches.items()):
+            if not ports:
+                log.info("  dpid=%s (no observed ports)", dpid)
+                continue
+            for port_no, record in sorted(ports.items()):
+                status = self._to_status(record["is_up"])
+                log.info(
+                    "  dpid=%s port=%s name=%s status=%s",
+                    dpid,
+                    port_no,
+                    record["name"],
+                    status,
+                )
+
+
+def launch(
+    log_path="port-status-events.jsonl",
+    flap_window_sec=60,
+    flap_threshold=3,
+    display_interval_sec=15,
+):
     """
     POX launch hook.
     """
@@ -142,4 +173,5 @@ def launch(log_path="port-status-events.jsonl", flap_window_sec=60, flap_thresho
         log_path=log_path,
         flap_window_sec=flap_window_sec,
         flap_threshold=flap_threshold,
+        display_interval_sec=display_interval_sec,
     )
